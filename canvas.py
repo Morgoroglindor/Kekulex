@@ -801,11 +801,7 @@ class Canvas(QWidget):
         for a in parent:
             r = rend.item_rect('atom', a)
             box = r if box.isNull() else box.united(r)
-        for kind in ('text', 'shape'):                      # below its own captions too
-            for i in doc.table(kind):
-                r = rend.item_rect(kind, i)
-                if r.intersects(box.adjusted(0, 0, 0, 4 * BL)) and r.top() >= box.top():
-                    box = box.united(r)
+        box = self.space_below(box, parent, 6 * BL)         # below everything already drawn under it
         cx, bottom = box.center().x() / BL, box.bottom() / BL
         self.snapshot()
         new = []
@@ -858,6 +854,25 @@ class Canvas(QWidget):
         self.sel = set(new)
         self.edited()
         return new
+
+    def space_below(self, box, parent, reach):
+        """box (pt) grown down over everything drawn under it - structures (but not the atoms in parent), captions,
+        arrows, shapes, grids - within reach (pt) to its left and right (None: to the page's right edge), so that
+        what is drawn next under it starts below all that."""
+        rend = self.renderer()
+        left = box.left() - (reach or 0)
+        right = box.right() + reach if reach is not None else float('inf')
+        top = box.top()
+        out = QRectF(box)
+        for kind in ('atom', 'text', 'shape', 'arrow', 'grid'):
+            for i in self.doc.table(kind):
+                if kind == 'atom' and i in parent:
+                    continue
+                r = rend.item_rect(kind, i)
+                if r.isNull() or r.right() < left or r.left() > right or r.top() < top:
+                    continue
+                out = out.united(r)
+        return out
 
     def push_clear(self, items, step=0.5, most=80):
         """Moves items (one block) down until they cover nothing else drawn: other captions, structures, arrows, shapes,
@@ -1730,8 +1745,9 @@ class Canvas(QWidget):
 
     def draw_fragment(self, piece, parent, loss='', caption=None):
         """Fragments tab > Draw: the fragment ion (a Doc with the drawing's coordinates) under its structure (atom
-        ids parent), after an arrow labelled with the loss, with its formula and m/z as a caption. Returns the new
-        items."""
+        ids parent), with its formula and m/z as a caption, and an arrow from the structure labelled with the loss.
+        Fragments drawn one after another line up side by side in a row under the structure (each with its own
+        arrow), the next row starting when the page edge is reached. Returns the new items."""
         import ms
         doc = self.doc
         rend = self.renderer()
@@ -1742,39 +1758,134 @@ class Canvas(QWidget):
             box = r if box.isNull() else box.united(r)
         if box.isNull():
             return []
-        for kind in ('text', 'shape'):                      # below its own captions too
-            for i in doc.table(kind):
-                r = rend.item_rect(kind, i)
-                if r.intersects(box.adjusted(0, 0, 0, 4 * BL)) and r.top() >= box.top():
-                    box = box.united(r)
+        g = doc.group_of(('atom', next(iter(parent))))       # its own captions (grouped with it), not earlier drawings
+        if g is not None:
+            for k, i in doc.groups[g].members:
+                if k == 'text' and i in doc.texts:
+                    box = box.united(rend.item_rect(k, i))
         cx, bottom = box.center().x() / BL, box.bottom() / BL
         self.snapshot()
-        j = doc.add_arrow(cx, bottom + 0.5, cx, bottom + 2.0, 'forward')
-        new = [('arrow', j)]
-        if loss:
-            size = render.style_of(doc)['font_size']
-            t = doc.add_text(cx + 0.35, bottom + 1.25 - size * 0.62 / BL, loss, align='left', size=size,
-                             formula=True)
-            new.append(('text', t))
         xs = [at.x for at in piece.atoms.values()]
         ys = [at.y for at in piece.atoms.values()]
-        items = doc.insert_dict(piece.to_dict(), cx - (min(xs) + max(xs)) / 2, bottom + 3.0 - min(ys))
+        row = bottom + 3.6
+        items = doc.insert_dict(piece.to_dict(), cx - (min(xs) + max(xs)) / 2, row - min(ys))
         atoms = {i for k, i in items if k == 'atom'}
         self._renderer = None
         if caption:                                         # the fragment's own formula (its •+ may be written beside)
-            cap = self._caption_under(atoms, caption, True, attach=True)
+            t = doc.add_text(cx, row + (max(ys) - min(ys)) + 0.6, caption, align='center', formula=True)
         else:
-            cap = self._caption_under(atoms, ms.describe(doc, atoms, chr(10)), True, attach=True, live=['ms'])
-        block = items + [('text', cap)]
+            t = doc.add_text(cx, row + (max(ys) - min(ys)) + 0.6, ms.describe(doc, atoms, chr(10)),
+                             align='center', formula=True)
+            doc.texts[t].live = ['ms']
+        block = items + [('text', t)]
+        doc.join_group(('text', t), atoms)
         self._renderer = None
-        if self.push_clear(block):                          # below earlier drawings: the arrow reaches down to it
-            rend = self.renderer()
-            top = min(rend.item_rect(*it).top() for it in block if it[0] != 'bond') / BL
-            doc.arrows[j].y2 = max(doc.arrows[j].y1 + 1.0, top - 0.4)
+        if not self.push_side(block, self.page_size()[0] / BL - 0.5):   # the row is full: under everything
+            self.push_clear(block)
+        rend = self.renderer()
+        r = QRectF()
+        for it in block:
+            if it[0] != 'bond':
+                ir = rend.item_rect(*it)
+                r = ir if r.isNull() else r.united(ir)
+        tx, ty = r.center().x() / BL, r.top() / BL - 0.4
+        # the arrow leaves the structure's bottom edge above its fragment (straight down when it can)
+        sx = min(max(tx, box.left() / BL + 0.4), box.right() / BL - 0.4)
+        sy = bottom + 0.5
+        j = doc.add_arrow(sx, sy, tx, ty, 'forward')
+        new = [('arrow', j)]
+        if loss:
+            size = render.style_of(doc)['font_size']
+            lab = doc.add_text(0, 0, loss, align='center', size=size, formula=True)
             self._renderer = None
+            lr = self.renderer().text_rect(lab)
+            w, h = lr.width() / BL, lr.height() / BL
+            L = math.hypot(tx - sx, ty - sy) or 1.0
+            nx, ny = -(ty - sy) / L, (tx - sx) / L              # across the arrow
+            t0 = doc.texts[lab]
+
+            def put(f, side):
+                d = 0.3 + abs(nx) * w / 2 + abs(ny) * h / 2      # clear of the line whatever its slope
+                t0.x = sx + (tx - sx) * f + nx * d * side
+                t0.y = sy + (ty - sy) * f + ny * d * side - h / 2
+                self._renderer = None
+            spots = [(f, side) for f in (0.5, 0.7, 0.3) for side in (1, -1)]
+            for f, side in spots:                           # beside the arrow, where it covers nothing
+                put(f, side)
+                if self._label_free(lab):
+                    break
+            else:                                           # nowhere free: halfway, on the first side
+                put(0.5, 1)
+            new.append(('text', lab))
+        self._renderer = None
         self.sel = set(new + block)
         self.edited()
         return new + block
+
+    def _label_free(self, t):
+        """True when caption t covers no other caption or atom and no arrow's line runs through it."""
+        rend = self.renderer()
+        r = rend.text_rect(t).adjusted(-1.5, -1.5, 1.5, 1.5)
+        for kind in ('text', 'atom', 'shape'):
+            for i in self.doc.table(kind):
+                if (kind, i) != ('text', t) and r.intersects(rend.item_rect(kind, i)):
+                    return False
+        BL = rend.BL
+        for ar in self.doc.arrows.values():
+            pts = model.arrow_points(ar, 24)
+            for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+                for k in range(6):
+                    q = k / 5
+                    if r.contains(QPointF((x1 + (x2 - x1) * q) * BL, (y1 + (y2 - y1) * q) * BL)):
+                        return False
+        return True
+
+    def _hits(self, items, pad=2.0):
+        """True when items (one block) cover anything else drawn: captions, structures, arrows, shapes, grids, or a
+        bond crossing them."""
+        doc = self.doc
+        mine = set(items)
+        rend = self.renderer()
+        box = QRectF()
+        for it in items:
+            if it[0] != 'bond' and it[1] in doc.table(it[0]):
+                r = rend.item_rect(*it)
+                box = r if box.isNull() else box.united(r)
+        if box.isNull():
+            return False
+        box = box.adjusted(-pad, -2, pad, 2)
+        for kind in ('atom', 'text', 'arrow', 'shape', 'grid'):
+            for i in doc.table(kind):
+                if (kind, i) not in mine and box.intersects(rend.item_rect(kind, i)):
+                    return True
+        for key, region, brect in rend.bond_regions():
+            if key[0] != 'bond':
+                continue
+            bd = doc.bonds[key[1]]
+            if ('atom', bd.a) in mine or ('atom', bd.b) in mine:
+                continue
+            if brect.intersects(box) and region.intersects(box):
+                return True
+        return False
+
+    def push_side(self, items, right_edge, step=0.5, most=120):
+        """Moves items (one block) right until they cover nothing else; False (and back where they were) when that
+        would take them past right_edge (bond lengths)."""
+        doc = self.doc
+        moved = 0.0
+        for _k in range(most):
+            self._renderer = None
+            if not self._hits(items, 0.8 * self.renderer().BL):   # a clear gap to the neighbour
+                rend = self.renderer()
+                rmax = max((rend.item_rect(*it).right() for it in items if it[0] != 'bond'), default=0) / rend.BL
+                if rmax <= right_edge:
+                    return True
+                break
+            doc.transform(items, lambda x, y: (x + step, y))
+            moved += step
+        doc.transform(items, lambda x, y, m=moved: (x - m, y))
+        self._renderer = None
+        return False
 
     def draw_mechanism(self, states, parent, captions):
         """Fragments tab > Draw mechanism: the precursor and each ion of the fragmentation (Docs with their curved
@@ -1790,11 +1901,7 @@ class Canvas(QWidget):
             box = r if box.isNull() else box.united(r)
         if box.isNull() or not states:
             return []
-        for kind in ('text', 'shape', 'arrow', 'grid'):     # below everything already drawn under it
-            for i in doc.table(kind):
-                r = rend.item_rect(kind, i)
-                if r.right() > box.left() and r.top() >= box.top():
-                    box = box.united(r)
+        box = self.space_below(box, parent, None)           # below everything already drawn under it
         W = self.page_size()[0] / BL - 1.0
         left = max(0.8, box.left() / BL)
         x, y = left, box.bottom() / BL + 2.0
@@ -2068,7 +2175,10 @@ class Canvas(QWidget):
             elif item:
                 if not self.press['shift']:
                     self.sel = set()
-                self.sel |= self.doc.with_groups([item])     # one member of a group picks up the whole group
+                if item[0] in ('atom', 'bond') and self.doc.caption_group(self.doc.group_of(item)):
+                    self.sel.add(item)                      # a structure with its own captions: edit it atom by atom
+                else:
+                    self.sel |= self.doc.with_groups([item])     # one member of a group picks up the whole group
                 self.press['move'] = list(self.sel)
                 self.selection_changed.emit()
             else:

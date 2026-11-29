@@ -97,7 +97,11 @@ ChemDraw-like features (0.3.0)
                        90 / 120). Steps 2 or 3: the fragments lose small molecules again. Each row: m/z, ion, what is
                        lost, the rule and a likelihood (likely / possible / minor - a plausibility, not an intensity).
                        Picking a row shows the atoms kept (green), lost (red) and the bonds that break; Draw (or
-                       double-click) puts the ion under the structure after an arrow with the loss and a live caption;
+                       double-click) puts the ion under the structure after an arrow with the loss and its caption -
+                       fragments drawn one after another line up side by side in a row, each with its own arrow and
+                       label, never over earlier drawings (mechanisms and schemes also go below everything drawn);
+                       the analysed structure stays selected so the list stays its fragments. A drawn fragment and
+                       its m/z move together, but clicking one of its atoms or bonds picks just that, to edit it;
                        Copy gives the list as text. A structure drawn as an ion is used as it is. The same fragments
                        (three steps) label the peaks in Annotate spectrum. More rules from the literature: loss of H•
                        (amines, aldehydes), alkene loss with H transfer (phenetole -> 94) and McLafferty+1 (ethyl

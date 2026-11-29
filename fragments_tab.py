@@ -302,11 +302,8 @@ class FragmentsTab(QtWidgets.QWidget):
         for a in set(self.pre.atoms) & set(doc.atoms):
             r = rend.item_rect('atom', a)
             box = r if box.isNull() else box.united(r)
-        for kind in ('text', 'shape', 'arrow', 'grid'):
-            for i in doc.table(kind):
-                r = rend.item_rect(kind, i)
-                if not box.isNull() and r.right() > box.left() and r.top() >= box.top():
-                    box = box.united(r)
+        if not box.isNull():                                # below everything already drawn under it
+            box = c.space_below(box, set(self.pre.atoms), None)
         children = {}
         for k, parent in self.tree_links():
             children.setdefault(parent, []).append(k)
@@ -350,6 +347,7 @@ class FragmentsTab(QtWidgets.QWidget):
         c._renderer = None
         c.sel = set(new)
         c.edited()
+        self.keep_structure(set(self.pre.atoms) & set(doc.atoms))
 
     def export(self):
         """The predicted spectrum as an MSP or MGF entry."""
@@ -391,6 +389,12 @@ class FragmentsTab(QtWidgets.QWidget):
         cut = {i for i, b in doc.bonds.items() if (b.a in keep and b.b in lost) or (b.b in keep and b.a in lost)}
         self.canvas.show_fragment((keep, lost, cut) if f.S is not None else (keep, set(), set()))
 
+    def keep_structure(self, parent):
+        """After drawing a fragment, mechanism or scheme: the analysed structure is selected again, so the list
+        stays its fragments (not those of what was just drawn)."""
+        if parent:
+            self.canvas.set_selection([('atom', a) for a in parent])
+
     def describe(self, f):
         """The picked fragment as HTML: the ion, then each step from the precursor with its mechanism, the other
         rules that give the same ion, and the literature."""
@@ -430,6 +434,7 @@ class FragmentsTab(QtWidgets.QWidget):
             return
         caps = [f'{self.pre.ion}  m/z {self.pre.mz:.4f}'] + [f'{g.ion}  m/z {g.mz:.4f}' for g in fragments.chain_of(f)]
         self.canvas.draw_mechanism(states, parent, caps)
+        self.keep_structure(parent)
         if why:
             self.canvas.message.emit('Drawn up to the last ion that can be drawn: ' + why)
 
@@ -467,6 +472,7 @@ class FragmentsTab(QtWidgets.QWidget):
             return
         parent = set(self.pre.atoms) & set(self.canvas.doc.atoms)
         self.canvas.draw_fragment(piece, parent, '−' + f.lost, f.ion + '\n' + f'm/z {f.mz:.4f}')
+        self.keep_structure(parent)
 
     def copy(self):
         t = self.table

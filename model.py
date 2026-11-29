@@ -1171,6 +1171,17 @@ class Doc:
                 t.x, t.y, t.w, t.h = min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)
 
     # ------------------------------------------------------------------------------------------- groups
+    def caption_group(self, g):
+        """True when group g is one structure and its captions (a pasted analysis, a drawn fragment with its m/z):
+        clicking the structure then picks the atom or bond, so it can be edited, not the whole group."""
+        if g is None or g not in self.groups:
+            return False
+        members = [(k, i) for k, i in self.groups[g].members if i in self.table(k)]
+        if any(k not in ('atom', 'text') for k, _i in members):
+            return False
+        atoms = [i for k, i in members if k == 'atom']
+        return bool(atoms) and len(self.fragments(atoms)) == 1
+
     def group_of(self, item):
         """The id of the group holding item (a bond: through its atoms), or None."""
         kind, i = item
