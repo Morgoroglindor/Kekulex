@@ -53,13 +53,14 @@ class Slot:
         base = os.path.join(self.folder, f'{os.getpid()}-{_count}')
         self.sed, self.meta = base + '.sed', base + '.json'
 
-    def write(self, doc, path=None):
-        """Writes the copy (the drawing doc, which was last saved to path or never); False when it could not."""
+    def write(self, doc, path=None, data=None):
+        """Writes the copy (the drawing doc - or data, the file of all its pages - which was last saved to path or
+        never); False when it could not."""
         try:
             os.makedirs(self.folder, exist_ok=True)
             tmp = self.sed + '.tmp'
             with open(tmp, 'w', encoding='utf-8') as f:
-                json.dump(doc.to_dict(), f)
+                json.dump(data if data is not None else doc.to_dict(), f)
             os.replace(tmp, self.sed)                       # never a half-written copy
             with open(self.meta, 'w', encoding='utf-8') as f:
                 json.dump(dict(path=path or '', saved=time.time(), pid=os.getpid()), f)

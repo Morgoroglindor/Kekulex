@@ -242,7 +242,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.panel3d = None
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self.canvas, 'Drawing')
+        import pages as pages_mod
+        self.pages = [pages_mod.Page(self.canvas.doc, 'Page 1')]
+        self.page = 0
+        self.page_bar = pages_mod.PageBar()
+        self.page_bar.picked.connect(self.show_page)
+        self.page_bar.moved.connect(self._page_moved)
+        self.page_bar.add.connect(self.new_page)
+        self.page_bar.duplicate.connect(self.duplicate_page)
+        self.page_bar.rename.connect(self.rename_page)
+        self.page_bar.delete.connect(self.delete_page)
+        sheet = QtWidgets.QWidget()                         # the drawing and its page tabs under it
+        sl = QtWidgets.QVBoxLayout(sheet)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(0)
+        sl.addWidget(self.canvas, 1)
+        sl.addWidget(self.page_bar)
+        self.page_bar.show_pages(['Page 1'], 0)
+        self.tabs.addTab(sheet, 'Drawing')
         if features.installed(features.VIEW_3D):            # chosen in the installer
             from view3d import Panel3D
             self.panel3d = Panel3D(self)
@@ -1017,6 +1034,14 @@ class MainWindow(QtWidgets.QMainWindow):
         ns = m.addMenu('New from &Style Sheet')
         for name in render.STYLE_SHEETS:
             ns.addAction(name, lambda n=name: self.new_from_style_sheet(n))
+        pm = m.addMenu('&Pages')
+        pm.addAction(self._act('&New page', self.new_page, 'Ctrl+T', tip='A new page in this drawing, as a tab under it'))
+        pm.addAction(self._act('&Duplicate page', lambda: self.duplicate_page(self.page)))
+        pm.addAction(self._act('&Rename page…', lambda: self.rename_page(self.page)))
+        pm.addAction(self._act('De&lete page', lambda: self.delete_page(self.page)))
+        pm.addSeparator()
+        pm.addAction(self._act('Ne&xt page', lambda: self.show_page((self.page + 1) % len(self.pages)), 'Ctrl+PgDown'))
+        pm.addAction(self._act('&Previous page', lambda: self.show_page((self.page - 1) % len(self.pages)), 'Ctrl+PgUp'))
         m.addAction(self.a_open)
         self.recent_menu = m.addMenu('Open &recent')
         self.recent_menu.aboutToShow.connect(self._fill_recent)
@@ -1462,6 +1487,106 @@ class MainWindow(QtWidgets.QMainWindow):
                 if a.isChecked():
                     a.setChecked(False)
 
+    # ------------------------------------------------------------------------------------------- pages
+    def _store_page(self):
+        """The page on screen, as the canvas has it now (its drawing, undo, redo, zoom and place)."""
+        pg = self.pages[self.page]
+        c = self.canvas
+        pg.doc, pg.undo, pg.redo, pg.zoom, pg.origin = c.doc, c.undo_stack, c.redo_stack, c.zoom, QtCore.QPointF(c.origin)
+
+    def all_pages(self):
+        self._store_page()
+        return self.pages
+
+    def show_page(self, i):
+        """Puts page i on the canvas (the one on screen is kept as it is, undo and all)."""
+        if not (0 <= i < len(self.pages)):
+            return
+        c = self.canvas
+        c.commit_editor()
+        if i != self.page:
+            self._store_page()
+        self.page = i
+        pg = self.pages[i]
+        c.doc, c.undo_stack, c.redo_stack = pg.doc, pg.undo, pg.redo
+        c.sel.clear()
+        c.hover = None
+        c.preview = None
+        c._renderer = None
+        c.show_fragment(None)
+        if pg.zoom is None:
+            c.fit()
+        else:
+            c.zoom, c.origin = pg.zoom, QtCore.QPointF(pg.origin)
+            c.zoom_changed.emit(c.zoom)
+        c.update()
+        c.selection_changed.emit()
+        self.info.timer.start()
+        self.page_bar.show_pages([p.name for p in self.pages], i)
+        self.a_undo.setEnabled(bool(c.undo_stack))
+        self.a_redo.setEnabled(bool(c.redo_stack))
+        self._sync_toggles()
+        self._title()
+
+    def _set_pages(self, pages_list):
+        """A new set of pages (New, Open, Recover): the first one on screen."""
+        self.pages = pages_list
+        self.page = 0
+        self.canvas.set_doc(pages_list[0].doc)
+        self.page_bar.show_pages([p.name for p in pages_list], 0)
+
+    def new_page(self):
+        """File > Pages > New page (Ctrl+T, or the + by the page tabs): an empty page with this page's style."""
+        import pages as pages_mod
+        self._store_page()
+        doc = Doc()
+        doc.style = dict(self.canvas.doc.style)
+        self.pages.insert(self.page + 1, pages_mod.Page(doc, pages_mod.next_name(self.pages)))
+        self.show_page(self.page + 1)
+        self._on_change()
+
+    def duplicate_page(self, i):
+        import pages as pages_mod
+        self._store_page()
+        src = self.pages[i]
+        copy = pages_mod.Page(src.doc.copy(), f'{src.name} (copy)')
+        self.pages.insert(i + 1, copy)
+        self.show_page(i + 1)
+        self._on_change()
+
+    def rename_page(self, i):
+        name, ok = QtWidgets.QInputDialog.getText(self, 'Rename page', 'Page name:', text=self.pages[i].name)
+        if ok and name.strip() and name.strip() != self.pages[i].name:
+            self.pages[i].name = name.strip()
+            self.page_bar.show_pages([p.name for p in self.pages], self.page)
+            self._on_change()
+
+    def delete_page(self, i):
+        if len(self.pages) < 2:
+            self.statusBar().showMessage('A drawing keeps at least one page.', 4000)
+            return
+        self._store_page()
+        if not self.pages[i].doc.is_empty():
+            r = QtWidgets.QMessageBox.question(self, APP_NAME, f'Delete {self.pages[i].name} and everything on it? '
+                                               'This cannot be undone.')
+            if r != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+        del self.pages[i]
+        if i == self.page:                                  # the page on screen went: its neighbour comes up
+            self.page = max(0, i - 1)                       # (show_page then has nothing to keep)
+        elif i < self.page:
+            self.page -= 1
+        self.show_page(self.page)
+        self._on_change()
+
+    def _page_moved(self, a, b):
+        """A page tab dragged from a to b: the pages follow."""
+        self._store_page()
+        pg = self.pages.pop(a)
+        self.pages.insert(b, pg)
+        self.page = self.page_bar.bar.currentIndex()
+        self._on_change()
+
     # ------------------------------------------------------------------------------------------- state
     def _on_change(self):
         self.dirty = True
@@ -1473,11 +1598,16 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def autosave_now(self):
         """The autosave timer: a copy of the drawing while it has unsaved changes made since the last copy."""
-        if not self.dirty or self.canvas.doc.is_empty():
+        import pages as pages_mod
+        if not self.dirty or self._all_empty():
             self.autosave.clear()
             return
-        if self._revision != self._autosaved and self.autosave.write(self.canvas.doc, self.path):
+        if self._revision != self._autosaved and self.autosave.write(self.canvas.doc, self.path,
+                                                                     pages_mod.to_file(self.all_pages())):
             self._autosaved = self._revision
+
+    def _all_empty(self):
+        return all(p.doc.is_empty() for p in self.all_pages())
 
     def _saved(self):
         """The drawing on screen is what is on disk (or a new, empty one): no copy is needed."""
@@ -1504,13 +1634,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if box.clickedButton() is not keep:
             autosave.discard(sed)
             return False
+        import pages as pages_mod
         try:
             with open(sed, encoding='utf-8') as f:
-                doc = Doc.from_dict(json.load(f))
+                found_pages = pages_mod.from_file(json.load(f))
         except (OSError, ValueError) as e:
             QtWidgets.QMessageBox.warning(self, APP_NAME, f'The recovered copy could not be read:\n{e}')
             return False
-        self.canvas.set_doc(doc)
+        self._set_pages(found_pages)
         self.path = meta.get('path') or None
         self._on_change()                                   # unsaved until the user saves it
         autosave.discard(sed)
@@ -1523,7 +1654,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setWindowTitle(f'{"*" if self.dirty else ""}{name} - {APP_NAME}')
 
     def _maybe_save(self):
-        if not self.dirty or self.canvas.doc.is_empty():
+        if not self.dirty or self._all_empty():
             return True
         r = QtWidgets.QMessageBox.question(
             self, APP_NAME, 'Save the changes to the drawing?',
@@ -1566,9 +1697,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ------------------------------------------------------------------------------------------- files
     def new(self):
+        import pages as pages_mod
         if self._maybe_save():
             self.path = None
-            self.canvas.set_doc(Doc())
+            self._set_pages([pages_mod.Page(Doc(), 'Page 1')])
             self._saved()
             self._title()
 
@@ -1579,11 +1711,14 @@ class MainWindow(QtWidgets.QMainWindow):
             path, _f = QtWidgets.QFileDialog.getOpenFileName(self, 'Open', self._dir(), OPEN_FILTER)
             if not path:
                 return
+        import pages as pages_mod
         notes = []
+        found_pages = None
         try:
             if path.lower().endswith('.sed'):
                 with open(path, encoding='utf-8') as f:
-                    doc = Doc.from_dict(json.load(f))
+                    found_pages = pages_mod.from_file(json.load(f))
+                doc = found_pages[0].doc
                 self.path = path
             elif path.lower().endswith('.cdxml'):
                 doc, notes = cdxml.read(path)
@@ -1602,7 +1737,7 @@ class MainWindow(QtWidgets.QMainWindow):
             applog.log.exception('open %s', path)
             QtWidgets.QMessageBox.warning(self, APP_NAME, f'Could not open {os.path.basename(path)}:\n{e}')
             return
-        self.canvas.set_doc(doc)
+        self._set_pages(found_pages or [pages_mod.Page(doc, 'Page 1')])
         self._saved()
         self._remember(path)
         self._title()
@@ -1617,15 +1752,19 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.path:
             return self.save_as()
         try:
+            import pages as pages_mod
             if self.path.lower().endswith('.cdxml'):
                 cdxml.write(self.canvas.doc, self.path, f'{APP_NAME} {__version__}')
                 doc = self.canvas.doc
-                if doc.seqs or any(sh.kind in model.BIO_KINDS for sh in doc.shapes.values()):
+                if len(self.pages) > 1:
+                    self.statusBar().showMessage(f'.cdxml holds one page: {self.pages[self.page].name} was written. '
+                                                 'Save as .sed to keep every page.', 10000)
+                elif doc.seqs or any(sh.kind in model.BIO_KINDS for sh in doc.shapes.values()):
                     self.statusBar().showMessage('Sequences and bio objects are not written to .cdxml: save as .sed '
                                                  'to keep them (or expand sequences to structures first).', 10000)
             else:
                 with open(self.path, 'w', encoding='utf-8') as f:
-                    json.dump(self.canvas.doc.to_dict(), f, indent=1)
+                    json.dump(pages_mod.to_file(self.all_pages()), f, indent=1)
         except OSError as e:
             QtWidgets.QMessageBox.warning(self, APP_NAME, f'Could not save:\n{e}')
             return False
@@ -1869,25 +2008,30 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().showMessage(f'Style sheet: {name}', 4000)
 
     def new_from_style_sheet(self, name):
+        import pages as pages_mod
         if self._maybe_save():
             doc = Doc()
             doc.style = dict(render.STYLE_SHEETS[name])
             self.path = None
-            self.canvas.set_doc(doc)
+            self._set_pages([pages_mod.Page(doc, 'Page 1')])
             self._saved()
             self._title()
 
     # ------------------------------------------------------------------------------------------- printing
     def _print_on(self, printer):
-        """Draw the page on a printer: the document's page at its real size, shrunk only if the paper is smaller."""
-        doc = self.canvas.doc
-        W, H = render.page_size(render.style_of(doc))
+        """Every page of the drawing on a printer (or a PDF), one per sheet, each at its real size, shrunk only if
+        the paper is smaller."""
         p = QtGui.QPainter(printer)
         paper = printer.pageLayout().fullRectPoints()
-        k = min(1.0, paper.width() / W, paper.height() / H)
         dev = printer.resolution() / 72.0
-        p.scale(dev * k, dev * k)
-        render.Renderer(doc).paint(p)
+        for n, pg in enumerate([pg for pg in self.all_pages() if not pg.doc.is_empty()] or self.pages[:1]):
+            if n:
+                printer.newPage()
+            W, H = render.page_size(render.style_of(pg.doc))
+            k = min(1.0, paper.width() / W, paper.height() / H)
+            p.resetTransform()
+            p.scale(dev * k, dev * k)
+            render.Renderer(pg.doc).paint(p)
         p.end()
 
     def _printer(self):
@@ -1909,7 +2053,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def print_document(self):
         from PyQt6.QtPrintSupport import QPrintDialog
-        if self.canvas.doc.is_empty():
+        if self._all_empty():
             QtWidgets.QMessageBox.information(self, APP_NAME, 'There is nothing to print.')
             return
         printer = self._printer()

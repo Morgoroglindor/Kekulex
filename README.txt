@@ -168,6 +168,14 @@ ChemDraw-like features (0.3.0)
                        and atoms with too many wedges.
   Snap guides          dragging a selection lines its edges or centre up with another object's (pink guides); hold
                        Alt to move freely.
+  Pages                a drawing can have several pages, each a tab under the canvas: the + (or File > Pages > New
+                       page, Ctrl+T) adds one with this page's style; Ctrl+PgDown / Ctrl+PgUp go to the next /
+                       previous. Each page has its own drawing, undo / redo, zoom and page style. Double-click a tab
+                       to rename it, drag it to move the page, right-click for New / Duplicate / Rename / Delete. A .sed
+                       file keeps every page (the first one as before, so older versions and the phone open it, and the
+                       phone keeps the others when it saves); .cdxml takes the page on screen. Printing and print to
+                       PDF put each page that has something on it on its own sheet; Export picture is the page on
+                       screen. pages.py.
   Drag modifiers       as in ChemDraw: Ctrl+drag a selection (or a structure) drags a copy, which is left selected and
                        the original stays; Shift+drag keeps the move straight across or straight down (whichever the
                        mouse goes most); Ctrl+Shift+drag drags a copy straight across or down. One undo step each.

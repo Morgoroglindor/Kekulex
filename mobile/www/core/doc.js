@@ -402,6 +402,7 @@ export class Doc {
     const out = { format: 'structure-editor', version: 2, style: { ...this.style }, atoms: items(this.atoms), bonds: items(this.bonds),
       arrows: items(this.arrows), texts: items(this.texts) };
     for (const k of OTHER_KINDS) out[k] = this.other[k] || [];
+    if (this.pages) Object.assign(out, this.pages);           // the desktop's other pages, kept as they came
     return out;
   }
   static fromDict(d) {
@@ -414,6 +415,7 @@ export class Doc {
       doc.other[k] = d[k] || [];
       for (const item of doc.other[k]) if (item.id) doc.next = Math.max(doc.next, item.id + 1);
     }
+    if (d.more_pages || d.page_name) doc.pages = { page_name: d.page_name, more_pages: d.more_pages || [] };
     return doc;
   }
   copy() { return Doc.fromDict(JSON.parse(JSON.stringify(this.toDict()))); }
