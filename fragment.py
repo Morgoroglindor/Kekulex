@@ -86,8 +86,8 @@ def _counts(doc, atoms):
 
 
 def mass_fragments(doc, line):
-    """[(formula, exact mass, (x, y) where to put the label)] for the sides of the cut (one entry when only a ring
-    bond is crossed); [] when the line crosses no bond."""
+    """[(formula, exact mass, (x, y) where to put the label, the side's atom ids)] for the sides of the cut (one entry
+    when only a ring bond is crossed); [] when the line crosses no bond."""
     bonds = crossed_bonds(doc, *line)
     if not bonds:
         return []
@@ -99,13 +99,13 @@ def mass_fragments(doc, line):
         atoms = set().union(*side)
         counts = _counts(doc, atoms)
         cx, _cy = _centroid(doc, atoms)
-        out.append((chem.formula_text(counts), chem._mono(counts), (cx, bottom + 0.75)))
+        out.append((chem.formula_text(counts), chem._mono(counts), (cx, bottom + 0.75), atoms))
     if len(out) == 2 and abs(out[0][2][0] - out[1][2][0]) < 2.2:   # side by side under the structure
-        (fa, ma, (xa, ya)), (fb, mb, (xb, yb)) = out
+        (fa, ma, (xa, ya), aa), (fb, mb, (xb, yb), ab) = out
         mid = (xa + xb) / 2
         left, right = (0, 1) if xa <= xb else (1, 0)
-        out[left] = (out[left][0], out[left][1], (mid - 1.2, ya))
-        out[right] = (out[right][0], out[right][1], (mid + 1.2, yb))
+        out[left] = (out[left][0], out[left][1], (mid - 1.2, ya), out[left][3])
+        out[right] = (out[right][0], out[right][1], (mid + 1.2, yb), out[right][3])
     return out
 
 

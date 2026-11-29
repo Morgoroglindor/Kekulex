@@ -1822,6 +1822,45 @@ class Canvas(QWidget):
         self.edited()
         return new + block
 
+    def place_label_by(self, t, atoms):
+        """Puts caption t (centred) beside the atoms it belongs to where it covers no caption, atom, bond, arrow or
+        shape: under them, to their right, to their left, above; failing that, under everything."""
+        rend = self.renderer()
+        BL = rend.BL
+        box = QRectF()
+        for a in atoms:
+            if a in self.doc.atoms:
+                r = rend.item_rect('atom', a)
+                box = r if box.isNull() else box.united(r)
+        if box.isNull():
+            return
+        tr = rend.text_rect(t)
+        w, h = tr.width() / BL, tr.height() / BL
+        bx0, by0, bx1, by1 = box.left() / BL, box.top() / BL, box.right() / BL, box.bottom() / BL
+        cx, cy = (bx0 + bx1) / 2, (by0 + by1) / 2
+        txt = self.doc.texts[t]
+        txt.align = 'center'
+        for x, y in ((cx, by1 + 0.35), (bx1 + 0.45 + w / 2, cy - h / 2), (bx0 - 0.45 - w / 2, cy - h / 2),
+                     (cx, by0 - 0.35 - h)):
+            txt.x, txt.y = x, y
+            self._renderer = None
+            if self._spot_free(t):
+                return
+        txt.x, txt.y = cx, by1 + 0.35
+        self._renderer = None
+        self.push_clear([('text', t)])
+
+    def _spot_free(self, t):
+        """Caption t covers no other caption, atom, shape or arrow, and no bond runs through it."""
+        if not self._label_free(t):
+            return False
+        rend = self.renderer()
+        r = rend.text_rect(t).adjusted(-1, -1, 1, 1)
+        for key, region, brect in rend.bond_regions():
+            if key[0] == 'bond' and brect.intersects(r) and region.intersects(r):
+                return False
+        return True
+
     def _label_free(self, t):
         """True when caption t covers no other caption or atom and no arrow's line runs through it."""
         rend = self.renderer()
@@ -2619,8 +2658,10 @@ class Canvas(QWidget):
             if not frags:
                 self.message.emit('The line crosses no bond.')
                 return False
-            for formula, mass, (tx, ty) in frags:
-                self.doc.add_text(tx, ty, f'{formula}\n{mass:.4f}', formula=True, align='center')
+            for formula, mass, (tx, ty), atoms in frags:     # each label by its own piece, over nothing else
+                t = self.doc.add_text(tx, ty, f'{formula}\n{mass:.4f}', formula=True, align='center')
+                self._renderer = None
+                self.place_label_by(t, atoms)
             if keep_line:
                 j = self.doc.add_shape(x1, y1, x2, y2, 'line')
                 self.doc.shapes[j].style = 'dashed'

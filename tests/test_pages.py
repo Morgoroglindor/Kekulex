@@ -92,14 +92,31 @@ def test_pages_save_and_open(win, tmp_path):
     data = json.loads(open(path, encoding='utf-8').read())
     assert data['page_name'] == 'Page 1' and data['more_pages'][0]['name'] == 'Aromatics'
     assert formulas(Doc.from_dict(data)) == ['C2H6O']       # older versions and the phone still read page 1
-    win.new()
-    assert len(win.pages) == 1 and win.page_bar.bar.count() == 1
-    win.open(path)
-    assert [p.name for p in win.pages] == ['Page 1', 'Aromatics']
-    assert formulas(win.canvas.doc) == ['C2H6O']
-    win.show_page(1)
-    assert formulas(win.canvas.doc) == ['C6H6']
-    assert not win.dirty
+    w2 = win.new()                                          # a new window, as in ChemDraw
+    assert w2 is not win and len(w2.pages) == 1 and w2.page_bar.bar.count() == 1
+    w3 = w2.open(path)                                      # the new, empty window takes the file
+    assert w3 is w2
+    assert [p.name for p in w2.pages] == ['Page 1', 'Aromatics']
+    assert formulas(w2.canvas.doc) == ['C2H6O']
+    w2.show_page(1)
+    assert formulas(w2.canvas.doc) == ['C6H6']
+    assert not w2.dirty
+    w2.close()
+
+
+def test_new_reuses_an_empty_untouched_window(win):
+    assert win.new() is win                                 # nothing drawn yet: no second window
+    draw(win, 'CCO')
+    w2 = win.new()
+    assert w2 is not win and w2.canvas.doc.is_empty()
+    assert formulas(win.canvas.doc) == ['C2H6O']            # the first drawing stays where it was
+    w3 = win.new_window()
+    w3.new_from_style_sheet('Wiley Document')
+    import render
+    assert render.style_of(w3.canvas.doc)['bond_length'] == 17.0
+    for w in (w2, w3):
+        w.dirty = False
+        w.close()
 
 
 def test_single_page_file_is_unchanged(win, tmp_path):

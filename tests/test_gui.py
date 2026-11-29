@@ -159,8 +159,10 @@ def test_open_mol_and_save_sed(win, tmp_path):
     assert chem.analyse(win.canvas.doc).formula == 'C5H5N'
     win.path = str(tmp_path / 'pyr.sed')
     assert win.save()
-    win.open(str(tmp_path / 'pyr.sed'))
-    assert chem.analyse(win.canvas.doc).smiles == 'c1ccncc1'
+    w2 = win.open(str(tmp_path / 'pyr.sed'))              # this window holds a drawing: a new one opens it
+    assert w2 is not win and chem.analyse(w2.canvas.doc).smiles == 'c1ccncc1'
+    w2.dirty = False
+    w2.close()
 
 
 def key(c, text, item):

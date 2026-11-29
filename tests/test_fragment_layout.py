@@ -138,3 +138,33 @@ def test_caption_group_is_only_a_structure_with_its_captions():
     assert d.caption_group(g)
     g2 = d.make_group([('atom', i) for i in a + b])          # two structures grouped: a real group
     assert not d.caption_group(g2)
+
+
+def test_hand_cut_labels_sit_by_their_piece_and_cover_nothing(win):
+    import math
+    smi = 'COC(=O)C1Cc2cc(OC3OC(CO)C(O)C(O)C3O)c(O)cc2N1/C=C/c1cc(C(=O)OC)[nH+]c(C(=O)OC)c1'
+    d = Doc()
+    d.insert_rdkit(chem.mol_from_text(smi), (9, 8))
+    c = win.canvas
+    c.set_doc(d)
+    atoms = set(d.atoms)
+    c.add_caption_below(atoms, chem.live_caption(d, atoms, ['exact']), formula=True, live=['exact'])
+    mol, order, _e = chem.to_mol(d)
+    m = mol.GetSubstructMatch(chem.Chem.MolFromSmarts('c[OX2][CX4;R]([OX2;R])'))
+    b = d.bond_between(order[m[1]], order[m[2]])
+    bd = d.bonds[b]
+    pa, pb = d.atoms[bd.a], d.atoms[bd.b]
+    mx, my = (pa.x + pb.x) / 2, (pa.y + pb.y) / 2
+    L = math.hypot(pb.x - pa.x, pb.y - pa.y)
+    nx, ny = -(pb.y - pa.y) / L * 0.6, (pb.x - pa.x) / L * 0.6
+    before = set(c.doc.texts)
+    c.snapshot()
+    assert c._cut('massfrag', [(mx - nx, my - ny), (mx + nx, my + ny)])
+    c.edited()
+    new = [i for i in c.doc.texts if i not in before]
+    assert len(new) == 2
+    rend = c.renderer()
+    rects = {i: rend.text_rect(i) for i in c.doc.texts}
+    for i in new:                                            # over no other caption and no atom
+        assert not any(rects[i].intersects(rects[j]) for j in rects if j != i)
+        assert c._spot_free(i)

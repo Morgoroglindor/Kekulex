@@ -176,6 +176,9 @@ ChemDraw-like features (0.3.0)
                        phone keeps the others when it saves); .cdxml takes the page on screen. Printing and print to
                        PDF put each page that has something on it on its own sheet; Export picture is the page on
                        screen. pages.py.
+  Windows              as in ChemDraw, File > New (Ctrl+N) and Open start a new window (each with its own pages, undo
+                       and autosave) - except in an untitled window with nothing drawn, which they use instead; File >
+                       Close window (Ctrl+W). The program ends when the last window closes.
   Drag modifiers       as in ChemDraw: Ctrl+drag a selection (or a structure) drags a copy, which is left selected and
                        the original stays; Shift+drag keeps the move straight across or straight down (whichever the
                        mouse goes most); Ctrl+Shift+drag drags a copy straight across or down. One undo step each.
@@ -289,9 +292,10 @@ Drawing elements, orbitals, fragmentation, TLC (as in ChemDraw's manual; the pal
                        in .sed.
   Orbitals (Shift+G)   s, σ, single lobe, p, hybrid sp3, dxy, dz2 - plain, shaded or filled (the + phase). Click an
                        atom to put one on it, or drag from the atom to set size and direction.
-  Fragmentation        Mass fragmentation: drag across bonds - the formula and exact mass of each side appear under
-                       the structure, as homolytic cleavage (radicals; Alt keeps the cut line; a ring bond alone
-                       gives one formula). Retrosynthesis: the product, ⇒, then the pieces (filled up with H).
+  Fragmentation        Mass fragmentation: drag across bonds - the formula and exact mass of each side appear by that
+                       side (under it, or beside or above it where that covers no caption, atom or bond; under
+                       everything when no place is free), as homolytic cleavage (radicals; Alt keeps the cut line; a
+                       ring bond alone gives one formula). Retrosynthesis: the product, ⇒, then the pieces (filled up with H).
                        Synthesis: the pieces, →, then the product. Not predictions: you choose the bonds.
   TLC plate (g)        drag a plate (the width sets the lanes) or click. Drag a spot to set its Rf (shown while
                        dragging), Shift+drag to resize it, Ctrl+drag to copy it to another lane; Eraser on a spot

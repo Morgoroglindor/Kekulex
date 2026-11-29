@@ -1047,6 +1047,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         m.addAction(self.a_save)
         m.addAction(self._act('Save &as…', self.save_as, 'Ctrl+Shift+S'))
+        m.addAction(self._act('&Close window', self.close, 'Ctrl+W'))
         m.addSeparator()
         m.addAction(self._act('&Insert SMILES / MOL…', self.insert_dialog, 'Ctrl+I'))
         m.addAction(self._act('Insert &picture (PNG, JPEG …)…', self.insert_picture,
@@ -1314,23 +1315,40 @@ class MainWindow(QtWidgets.QMainWindow):
     def name_to_structure(self):
         """A structure from its name, looked up at PubChem (the name is sent there)."""
         import pubchem
+        applog.log.info('name to structure: asked')
         name, ok = QtWidgets.QInputDialog.getText(self, 'Name to structure',
                                                   'Compound name (looked up online at PubChem):')
         if not ok or not name.strip():
             return
+        self.statusBar().showMessage(f'Looking up "{name.strip()}" at PubChem…')
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
         try:
             smiles = pubchem.smiles_for_name(name)
         except pubchem.PubChemError as e:
             QtWidgets.QApplication.restoreOverrideCursor()
-            QtWidgets.QMessageBox.warning(self, APP_NAME, str(e))
+            applog.log.warning('name to structure: %s', e)
+            QtWidgets.QMessageBox.warning(self, APP_NAME, f'{e}\n\nCheck the internet connection (or a firewall or '
+                                          'proxy that may block Kekulex), then try again.')
+            return
+        except Exception as e:                              # anything else: say it, and keep it in the log
+            QtWidgets.QApplication.restoreOverrideCursor()
+            applog.log.exception('name to structure')
+            QtWidgets.QMessageBox.warning(self, APP_NAME, f'The PubChem lookup failed: {e}')
             return
         QtWidgets.QApplication.restoreOverrideCursor()
+        applog.log.info('name to structure: %r -> %s', name, smiles or 'not found')
         if not smiles:
-            QtWidgets.QMessageBox.information(self, APP_NAME, f'PubChem has no compound called "{name}".')
+            QtWidgets.QMessageBox.information(self, APP_NAME, f'PubChem has no compound called "{name}". Names are '
+                                              'looked up in English (e.g. "chlorogenic acid").')
             return
         import layout2d
-        self.insert_text(layout2d.usual_form(smiles))
+        try:
+            self.insert_text(layout2d.usual_form(smiles))
+        except Exception as e:
+            applog.log.exception('name to structure: drawing %s', smiles)
+            QtWidgets.QMessageBox.warning(self, APP_NAME, f'PubChem gave {smiles}, but it could not be drawn: {e}')
+            return
+        self.statusBar().showMessage(f'{name.strip()} drawn from PubChem.', 5000)
 
     def open_nmr(self, nucleus):
         """The NMR prediction window for the selected structure (or the one structure drawn)."""
@@ -1672,6 +1690,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.panel3d.wait()
         self.autosave_timer.stop()
         self.autosave.clear()                               # closed on purpose: nothing to recover
+        if self in WINDOWS:
+            WINDOWS.remove(self)
         e.accept()
 
     def _dir(self):
@@ -1697,20 +1717,47 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ------------------------------------------------------------------------------------------- files
     def new(self):
+        """File > New (Ctrl+N): a new drawing in a new window, as in ChemDraw (this one when it is empty and
+        untouched). Returns that window."""
+        if not self._reusable():
+            return self.new_window()
         import pages as pages_mod
         if self._maybe_save():
             self.path = None
             self._set_pages([pages_mod.Page(Doc(), 'Page 1')])
             self._saved()
             self._title()
+        return self
 
     def open(self, path=None):
-        if not self._maybe_save():
-            return
+        """File > Open: here when this window is an empty, untouched one, else in a new window (as ChemDraw).
+        Returns the window it opened in."""
         if not path:
             path, _f = QtWidgets.QFileDialog.getOpenFileName(self, 'Open', self._dir(), OPEN_FILTER)
             if not path:
-                return
+                return None
+        target = self if self._reusable() else self.new_window()
+        target.open_here(path)
+        return target
+
+    def _reusable(self):
+        """An untitled window with nothing drawn and nothing unsaved: New and Open use it instead of another."""
+        return not self.path and not self.dirty and len(self.pages) == 1 and self._all_empty()
+
+    def new_window(self):
+        """Another Kekulex window (its own drawing, pages, undo and autosave), a little below and right of this."""
+        w = MainWindow()
+        WINDOWS.append(w)
+        w.resize(self.size())
+        w.move(self.pos() + QtCore.QPoint(32, 32))
+        w.show()
+        QtCore.QTimer.singleShot(0, w.canvas.fit)
+        return w
+
+    def open_here(self, path):
+        """Opens path in this window (after offering to save what it holds)."""
+        if not self._maybe_save():
+            return
         import pages as pages_mod
         notes = []
         found_pages = None
@@ -2009,6 +2056,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def new_from_style_sheet(self, name):
         import pages as pages_mod
+        if not self._reusable():                            # a new window, as File > New
+            self.new_window().new_from_style_sheet(name)
+            return
         if self._maybe_save():
             doc = Doc()
             doc.style = dict(render.STYLE_SHEETS[name])
@@ -2197,11 +2247,15 @@ def _notebook_molecules(doc):
     return out
 
 
+WINDOWS = []                                                # every open window (New / Open make more)
+
+
 def main(argv=None):
     argv = sys.argv if argv is None else argv
     applog.setup()
     app = theme.make_app(argv, APP_NAME)
     w = MainWindow()
+    WINDOWS.append(w)
     w.show()
     QtCore.QTimer.singleShot(0, w.canvas.fit)
     if not os.environ.get('KEKULEX_NO_RECOVERY'):
