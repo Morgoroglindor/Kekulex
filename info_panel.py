@@ -234,6 +234,10 @@ class InfoPanel(QtWidgets.QWidget):
         doc = self.canvas.doc
         out = []
         sel = self.canvas.selected_atoms()
+        if not sel:                                         # a selected caption: the structure it labels
+            for g in {doc.group_of(it) for it in self.canvas.sel if it[0] == 'text'} - {None}:
+                if doc.caption_group(g):
+                    sel |= {i for k, i in doc.group_items(g) if k == 'atom'}
         if sel:
             out.append(('Selection', sel))
         units = self.canvas.analysis_units(set(doc.atoms))  # grouped structures count as one

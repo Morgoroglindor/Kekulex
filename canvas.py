@@ -71,7 +71,9 @@ BOND_STYLE_KEYS = {'b': 'bold', 'B': 'bold', 'd': 'dashed', 'D': 'dashed', 'y': 
 RADICAL_TOOLS = {'radical': (1, None), 'diradical': (2, None), 'radical+': (1, 1), 'radical-': (1, -1)}  # dots, charge
 TOOL_KEYS = {'g': 'tlc', 'G': 'orb:p:shaded', 'j': 'benzene', 'J': 'cyclopentadiene', 'x': 'bond1', 'X': 'chain', 'e': 'arrow', 't': 'text',
              ' ': 'select'}
-DRAG_PX = 4                                                 # the mouse must move this far for a press to be a drag
+WRAP_FROM = 5.0                                             # bond lengths: a pasted caption under a structure at
+                                                            # least this wide wraps to the structure's width
+DRAG_PX = 4                                                # the mouse must move this far for a press to be a drag
 ROTATE_GAP_PX, ROTATE_RADIUS_PX = 12, 7                     # the selection's rotation handle, in screen pixels
 PAGE_BG, PAGE_SHADOW = QColor('#C8CCD1'), QColor(0, 0, 0, 40)
 HINTS = {
@@ -929,8 +931,9 @@ class Canvas(QWidget):
             if not atoms:
                 return
         self.snapshot()
-        self._caption_under(atoms, text, formula, attach=True, live=live)
-        self.edited()
+        t = self._caption_under(atoms, text, formula, attach=True, live=live)
+        self.sel = {('text', t)}                            # the pasted caption is selected, not the structure, so
+        self.edited()                                       # hovering and clicking then pick single atoms
 
     def _caption_under(self, atoms, text, formula, attach=False, live=None):
         """Add text centred under atoms (or under the sequence ('seq', id)), below any caption or shape already
@@ -956,6 +959,10 @@ class Canvas(QWidget):
                     below = max(below, r.bottom())
         t = self.doc.add_text(rect.center().x() / BL, (below + 6) / BL, text, align='center', formula=formula)
         self._renderer = None
+        span = rect.width() / BL
+        if atoms and span >= WRAP_FROM and self.renderer().text_rect(t).width() / BL > span + 0.05:
+            self.doc.texts[t].width = round(span, 2)        # a big structure: the lines wrap to its width
+            self._renderer = None                           # (a small one's caption may stay wider)
         self.push_clear([('text', t)])                      # not over a neighbour's caption or structure
         if attach and not isinstance(under, tuple) and len(self.analysis_units(set(under))) == 1:
             self.doc.join_group(('text', t), under)
@@ -2214,9 +2221,10 @@ class Canvas(QWidget):
             elif item:
                 if not self.press['shift']:
                     self.sel = set()
-                if item[0] in ('atom', 'bond') and self.doc.caption_group(self.doc.group_of(item)):
+                if (item[0] in ('atom', 'bond') and not self.press['ctrl']
+                        and self.doc.caption_group(self.doc.group_of(item))):
                     self.sel.add(item)                      # a structure with its own captions: edit it atom by atom
-                else:
+                else:                                       # (Ctrl: the whole structure with its m/z, to copy it)
                     self.sel |= self.doc.with_groups([item])     # one member of a group picks up the whole group
                 self.press['move'] = list(self.sel)
                 self.selection_changed.emit()
@@ -2806,7 +2814,10 @@ class Canvas(QWidget):
                 self.edited()
             elif not pr['moved'] and item is None and not pr['shift']:
                 self.set_selection([])
-            self.update()
+            elif (not pr['moved'] and item and item[0] in ('atom', 'bond') and not pr['shift'] and not pr['ctrl']
+                    and len(self.sel) > 1 and self.doc.caption_group(self.doc.group_of(item))):
+                self.set_selection([item])                  # a click (no drag) on a selected captioned structure:
+            self.update()                                   # just that atom or bond, to edit it
             return
         if t == 'erase':
             if not pr.get('erased'):

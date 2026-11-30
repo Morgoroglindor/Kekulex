@@ -146,7 +146,7 @@ def runs(line, formula):
 
 def wrap_line(line, width, measure):
     """The line split to fit width (pt): after a comma first ("m/z: 300.03 (100.0%), 301.03 ..."), else at spaces; a
-    piece longer than width stays whole."""
+    piece still too long is split again at the next of these (a single word longer than width stays whole)."""
     if '; ' in line:                                        # elemental analysis: C, 66.67; H, 3.73 - keep pairs whole
         parts = re.findall(r'[^;]*;\s*|[^;]+$', line)
     elif ', ' in line:
@@ -155,6 +155,16 @@ def wrap_line(line, width, measure):
         parts = re.findall(r'\S+\s*', line)
     if not parts:
         return [line]
+    if len(parts) > 1 or ' ' in line.strip():
+        finer = []
+        for part in parts:
+            if measure(part.rstrip()) > width and part.strip() != line.strip():
+                pieces = wrap_line(part.rstrip(), width, measure)
+                tail = part[len(part.rstrip()):]
+                finer += [p + ' ' for p in pieces[:-1]] + [pieces[-1] + tail]
+            else:
+                finer.append(part)
+        parts = finer
     out, cur = [], ''
     for part in parts:
         if cur and measure((cur + part).rstrip()) > width:
